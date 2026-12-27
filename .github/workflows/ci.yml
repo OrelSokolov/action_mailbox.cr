@@ -154,20 +154,26 @@ jobs:
           exit ${PIPESTATUS[0]}
 
       # Log tails into the step summary (visible on the run page without
-      # sign-in) and the last lines as error annotations.
+      # sign-in) and as error annotations. Keep to 4 lines per log:
+      # GitHub shows at most 10 error annotations per job, and both logs
+      # have to fit under the cap (spec_ci.log first — most interesting).
       - name: "Diagnostics: dump log tails"
         if: failure()
         shell: bash
         run: |
-          for log in shards_ci.log spec_ci.log; do
+          {
+            echo "### shards_ci.log tail (${{ matrix.os }})"
+            echo '```'
+            tail -n 40 shards_ci.log 2>/dev/null || true
+            echo '```'
+            echo "### spec_ci.log tail"
+            echo '```'
+            tail -n 60 spec_ci.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for log in spec_ci.log shards_ci.log; do
             [ -f "$log" ] || continue
-            {
-              echo "### $log tail (${{ matrix.os }})"
-              echo '```'
-              tail -n 80 "$log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            tail -n 10 "$log" | sed 's/^/::error::/'
+            tail -n 4 "$log" | sed 's/^/::error::/'
           done
           [ -f shards_ci.log ] || [ -f spec_ci.log ] || \
             echo "::error::no logs — the failure happened before Install shards"
