@@ -66,6 +66,12 @@ jobs:
           crystal: latest
 
       # --- Linux ---------------------------------------------------------
+      # libvips-dev pulls the runtime libvips42 (libvips.so.42 for the
+      # `-l:libvips.so.42` directive from image_processing_cr) and the
+      # libglib-2.0/libgobject-2.0 dev symlinks.
+      - name: "Linux: install libvips and glib dev packages"
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libvips-dev libglib2.0-dev
       - name: "Linux: start PostgreSQL and create test database"
         if: runner.os == 'Linux'
         run: |
@@ -97,12 +103,20 @@ jobs:
       - name: "Windows: create test database and tables"
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          PGPASSWORD: postgres
         run: |
           $bin = "C:\Program Files\PostgreSQL\17\bin"
-          & "$bin\createdb.exe" -h 127.0.0.1 -U postgres crails_amb_test
-          & "$bin\psql.exe" -h 127.0.0.1 -U postgres -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql
+          $env:PGPASSWORD = "postgres"
+          $ready = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            & "$bin\pg_isready.exe" -h 127.0.0.1 -U postgres
+            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) { Write-Host "::error::PostgreSQL did not become ready"; exit 1 }
+          $out = & "$bin\createdb.exe" -h 127.0.0.1 -U postgres crails_amb_test 2>&1
+          if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          $out = & "$bin\psql.exe" -h 127.0.0.1 -U postgres -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql 2>&1
+          if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Add-Content $env:GITHUB_ENV "AMB_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/crails_amb_test"
 
       - name: Install shards
