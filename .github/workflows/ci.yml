@@ -84,9 +84,9 @@ jobs:
           echo "AMB_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/crails_amb_test" >> "$GITHUB_ENV"
 
       # --- macOS ---------------------------------------------------------
-      - name: "macOS: install PostgreSQL"
+      - name: "macOS: install PostgreSQL and libvips"
         if: runner.os == 'macOS'
-        run: brew install postgresql@17
+        run: brew install postgresql@17 vips
       - name: "macOS: start PostgreSQL and create test database"
         if: runner.os == 'macOS'
         run: |
@@ -106,25 +106,37 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $bin = "C:\Program Files\PostgreSQL\17\bin"
-          $svc = (Get-Service | Where-Object Name -like 'postgresql*' | Select-Object -First 1).Name
-          # Trust auth for local TCP — avoids depending on whether the
-          # Chocolatey installer applied the /Password param.
-          $hba = "C:\Program Files\PostgreSQL\17\data\pg_hba.conf"
-          (Get-Content $hba) -replace 'scram-sha-256', 'trust' -replace 'md5', 'trust' | Set-Content $hba
-          Restart-Service $svc
-          $ready = $false
-          for ($i = 0; $i -lt 30; $i++) {
-            & "$bin\pg_isready.exe" -h 127.0.0.1 -U postgres
-            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-            Start-Sleep -Seconds 2
+          try {
+            $bin = "C:\Program Files\PostgreSQL\17\bin"
+            Write-Host "bin exists: $(Test-Path $bin)"
+            $svc = Get-CimInstance Win32_Service -Filter "Name LIKE 'postgresql%'"
+            Write-Host "service: $($svc.Name) :: $($svc.PathName)"
+            # Data dir from the service command line (-D "…"), EDB default as fallback.
+            $dataDir = if ($svc.PathName -match '-D\s+"([^"]+)"') { $Matches[1] }
+                       elseif ($svc.PathName -match '-D\s+([^\s-]+)') { $Matches[1] }
+                       else { "C:\Program Files\PostgreSQL\17\data" }
+            Write-Host "data dir: $dataDir"
+            $hba = Join-Path $dataDir 'pg_hba.conf'
+            # Trust auth for local TCP — avoids depending on whether the
+            # Chocolatey installer applied the /Password param.
+            (Get-Content $hba) -replace 'scram-sha-256', 'trust' -replace 'md5', 'trust' | Set-Content $hba
+            Restart-Service $svc.Name
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              & "$bin\pg_isready.exe" -h 127.0.0.1 -U postgres
+              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $ready) { Write-Host "::error::PostgreSQL did not become ready"; exit 1 }
+            $out = & "$bin\createdb.exe" -h 127.0.0.1 -U postgres crails_amb_test 2>&1
+            if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+            $out = & "$bin\psql.exe" -h 127.0.0.1 -U postgres -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql 2>&1
+            if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+            Add-Content $env:GITHUB_ENV "AMB_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/crails_amb_test"
+          } catch {
+            Write-Host "::error::$($_.Exception.Message)"
+            exit 1
           }
-          if (-not $ready) { Write-Host "::error::PostgreSQL did not become ready"; exit 1 }
-          $out = & "$bin\createdb.exe" -h 127.0.0.1 -U postgres crails_amb_test 2>&1
-          if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
-          $out = & "$bin\psql.exe" -h 127.0.0.1 -U postgres -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql 2>&1
-          if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
-          Add-Content $env:GITHUB_ENV "AMB_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/crails_amb_test"
 
       - name: Install shards
         run: shards install
