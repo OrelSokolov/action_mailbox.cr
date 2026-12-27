@@ -99,6 +99,9 @@ jobs:
           "$PGBIN/createdb" crails_amb_test
           "$PGBIN/psql" -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql
           echo "AMB_TEST_URL=postgres://$(whoami)@127.0.0.1:5432/crails_amb_test" >> "$GITHUB_ENV"
+          # brew dylibs (libvips) live in the linked prefix dir, which is
+          # not in Apple ld's default search path on the runners.
+          echo "LIBRARY_PATH=/opt/homebrew/lib" >> "$GITHUB_ENV"
 
       - name: Install shards
         shell: bash
