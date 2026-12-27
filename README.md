@@ -127,8 +127,8 @@ service, ActiveJob `:test` adapter); `spec/oracle_spec.cr` replays them
 1:1 without edits — 29/29.
 
 CI (`.github/workflows/ci.yml`) runs the same suite on the three
-desktop OSes: PostgreSQL on Linux (service container) and macOS (brew),
-SQLite via the `active_record_cr` sqlite3 adapter on Windows — the test
-URL is set through `AMB_TEST_URL`. A `compile` job additionally
-type-checks the shard and every spec file for the six desktop targets
+desktop OSes, each against a local PostgreSQL (preinstalled on the
+Linux runner, brew on macOS, Chocolatey on Windows) — the test URL is
+set through `AMB_TEST_URL`. A `compile` job additionally type-checks
+the shard and every spec file for the six desktop targets
 (Linux/macOS/Windows, x86_64 + aarch64) with `--no-codegen`.

@@ -43,14 +43,14 @@ jobs:
             crystal build --no-codegen --target "${{ matrix.target }}" "$spec"
           done
 
-  # Full oracle spec suite natively on the three desktop OSes. The suite
-  # needs a database with the three tables from db/schema.yml: PostgreSQL
-  # on Linux (preinstalled on the runner image) and macOS (brew), SQLite
-  # through the active_record_cr sqlite3 adapter on Windows
-  # (AMB_TEST_URL). Service containers are Linux-only, so no `services:`
-  # here. The oracle expectations are read from oracle/expected.yml at
-  # runtime and the Disk service writes to a temp dir, so no other
-  # services are needed.
+  # Full oracle spec suite natively on the three desktop OSes, against a
+  # local PostgreSQL with the three tables from db/schema.yml: preinstalled
+  # on the Linux runner image, brew on macOS, Chocolatey on Windows (the
+  # suite needs one DB everywhere, so AMB_TEST_URL always points at PG).
+  # Service containers are Linux-only, hence no `services:` here. The
+  # oracle expectations are read from oracle/expected.yml at runtime and
+  # the Disk service writes to a temp dir, so no other services are
+  # needed. On failure the spec log tail goes into the step summary.
   spec:
     name: Spec on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -90,33 +90,44 @@ jobs:
           echo "AMB_TEST_URL=postgres://$(whoami)@127.0.0.1:5432/crails_amb_test" >> "$GITHUB_ENV"
 
       # --- Windows -------------------------------------------------------
-      # sqlite3.dll (link + runtime for the sqlite3 shard) and the CLI.
-      # The download page embeds a stable CSV of current product URLs —
-      # scrape it instead of pinning a version.
-      - name: "Windows: install SQLite"
+      - name: "Windows: install PostgreSQL"
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $page = (Invoke-WebRequest https://www.sqlite.org/download.html).Content
-          $dll  = [regex]::Match($page, '(\d+/sqlite-dll-win-x64-\d+\.zip)').Groups[1].Value
-          $tool = [regex]::Match($page, '(\d+/sqlite-tools-win-x64-\d+\.zip)').Groups[1].Value
-          $dir = "$env:RUNNER_TEMP\sqlite"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          Invoke-WebRequest "https://www.sqlite.org/$dll"  -OutFile "$env:RUNNER_TEMP\sqlite-dll.zip"
-          Invoke-WebRequest "https://www.sqlite.org/$tool" -OutFile "$env:RUNNER_TEMP\sqlite-tools.zip"
-          Expand-Archive "$env:RUNNER_TEMP\sqlite-dll.zip"   -DestinationPath $dir
-          Expand-Archive "$env:RUNNER_TEMP\sqlite-tools.zip" -DestinationPath $dir
-          Add-Content $env:GITHUB_PATH $dir
-          Add-Content $env:GITHUB_ENV "AMB_TEST_URL=sqlite3:tmp/amb_ci_test.db"
-      - name: "Windows: create SQLite test database"
+        run: choco install --no-progress postgresql17 --params '/Password:postgres'
+      - name: "Windows: create test database and tables"
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          PGPASSWORD: postgres
         run: |
-          New-Item -ItemType Directory -Force tmp | Out-Null
-          sqlite3 tmp/amb_ci_test.db ".read db/ci_sqlite.sql"
+          $bin = "C:\Program Files\PostgreSQL\17\bin"
+          & "$bin\createdb.exe" -h 127.0.0.1 -U postgres crails_amb_test
+          & "$bin\psql.exe" -h 127.0.0.1 -U postgres -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql
+          Add-Content $env:GITHUB_ENV "AMB_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/crails_amb_test"
 
       - name: Install shards
         run: shards install
 
       - name: Spec
-        run: crystal spec
+        shell: bash
+        run: |
+          crystal spec 2>&1 | tee spec_ci.log
+          exit ${PIPESTATUS[0]}
+
+      # Log tail into the step summary (visible on the run page without
+      # sign-in) and the last lines as error annotations.
+      - name: "Diagnostics: dump spec log tail"
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f spec_ci.log ]; then
+            {
+              echo "### Spec log tail (${{ matrix.os }})"
+              echo '```'
+              tail -n 80 spec_ci.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            tail -n 10 spec_ci.log | sed 's/^/::error::/'
+          else
+            echo "::error::spec_ci.log missing — the failure happened before the Spec step"
+          fi
