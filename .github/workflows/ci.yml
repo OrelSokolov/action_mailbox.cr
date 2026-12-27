@@ -139,7 +139,10 @@ jobs:
           }
 
       - name: Install shards
-        run: shards install
+        shell: bash
+        run: |
+          shards install 2>&1 | tee shards_ci.log
+          exit ${PIPESTATUS[0]}
 
       - name: Spec
         shell: bash
@@ -147,20 +150,21 @@ jobs:
           crystal spec 2>&1 | tee spec_ci.log
           exit ${PIPESTATUS[0]}
 
-      # Log tail into the step summary (visible on the run page without
+      # Log tails into the step summary (visible on the run page without
       # sign-in) and the last lines as error annotations.
-      - name: "Diagnostics: dump spec log tail"
+      - name: "Diagnostics: dump log tails"
         if: failure()
         shell: bash
         run: |
-          if [ -f spec_ci.log ]; then
+          for log in shards_ci.log spec_ci.log; do
+            [ -f "$log" ] || continue
             {
-              echo "### Spec log tail (${{ matrix.os }})"
+              echo "### $log tail (${{ matrix.os }})"
               echo '```'
-              tail -n 80 spec_ci.log
+              tail -n 80 "$log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            tail -n 10 spec_ci.log | sed 's/^/::error::/'
-          else
-            echo "::error::spec_ci.log missing — the failure happened before the Spec step"
-          fi
+            tail -n 10 "$log" | sed 's/^/::error::/'
+          done
+          [ -f shards_ci.log ] || [ -f spec_ci.log ] || \
+            echo "::error::no logs — the failure happened before Install shards"
