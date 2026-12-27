@@ -140,8 +140,11 @@ jobs:
 
       - name: Install shards
         shell: bash
+        # --skip-postinstall: image_processing_cr's postinstall is a
+        # comments-only string — fine under `sh -c` on Linux/macOS but
+        # Windows shards tries to execute it as a file (File::NotFoundError).
         run: |
-          shards install 2>&1 | tee shards_ci.log
+          shards install --skip-postinstall 2>&1 | tee shards_ci.log
           exit ${PIPESTATUS[0]}
 
       - name: Spec
