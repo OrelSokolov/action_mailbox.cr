@@ -43,14 +43,17 @@ jobs:
             crystal build --no-codegen --target "${{ matrix.target }}" "$spec"
           done
 
-  # Full oracle spec suite natively on the three desktop OSes, against a
-  # local PostgreSQL with the three tables from db/schema.yml: preinstalled
-  # on the Linux runner image, brew on macOS, Chocolatey on Windows (the
-  # suite needs one DB everywhere, so AMB_TEST_URL always points at PG).
-  # Service containers are Linux-only, hence no `services:` here. The
+  # Full oracle spec suite natively on Linux and macOS, against a local
+  # PostgreSQL with the three tables from db/schema.yml: preinstalled on
+  # the Linux runner image, brew on macOS (the suite needs one DB
+  # everywhere, so AMB_TEST_URL always points at PG). Service containers
+  # are Linux-only, hence no `services:` here. Windows is covered by the
+  # cross-compile type-check above only: the suite links libvips via
+  # image_processing_cr, and there are no MSVC .lib import files for
+  # libvips/glib to link against yet (upstream work, see PLAN.md). The
   # oracle expectations are read from oracle/expected.yml at runtime and
   # the Disk service writes to a temp dir, so no other services are
-  # needed. On failure the spec log tail goes into the step summary.
+  # needed. On failure the log tails go into the step summary.
   spec:
     name: Spec on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -60,7 +63,7 @@ jobs:
       matrix:
         # macos-15 pinned: macos-latest (arm64) has had "runner not
         # acquired" capacity failures.
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: [ubuntu-latest, macos-15]
     steps:
       - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
@@ -97,52 +100,11 @@ jobs:
           "$PGBIN/psql" -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql
           echo "AMB_TEST_URL=postgres://$(whoami)@127.0.0.1:5432/crails_amb_test" >> "$GITHUB_ENV"
 
-      # --- Windows -------------------------------------------------------
-      - name: "Windows: install PostgreSQL"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: choco install --no-progress postgresql17 --params '/Password:postgres'
-      - name: "Windows: create test database and tables"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          try {
-            $bin = "C:\Program Files\PostgreSQL\17\bin"
-            Write-Host "bin exists: $(Test-Path $bin)"
-            $svc = Get-CimInstance Win32_Service -Filter "Name LIKE 'postgresql%'"
-            Write-Host "service: $($svc.Name) :: $($svc.PathName)"
-            # Data dir from the service command line (-D "…"), EDB default as fallback.
-            $dataDir = if ($svc.PathName -match '-D\s+"([^"]+)"') { $Matches[1] }
-                       elseif ($svc.PathName -match '-D\s+([^\s-]+)') { $Matches[1] }
-                       else { "C:\Program Files\PostgreSQL\17\data" }
-            Write-Host "data dir: $dataDir"
-            $hba = Join-Path $dataDir 'pg_hba.conf'
-            # Trust auth for local TCP — avoids depending on whether the
-            # Chocolatey installer applied the /Password param.
-            (Get-Content $hba) -replace 'scram-sha-256', 'trust' -replace 'md5', 'trust' | Set-Content $hba
-            Restart-Service $svc.Name
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              & "$bin\pg_isready.exe" -h 127.0.0.1 -U postgres
-              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-              Start-Sleep -Seconds 2
-            }
-            if (-not $ready) { Write-Host "::error::PostgreSQL did not become ready"; exit 1 }
-            $out = & "$bin\createdb.exe" -h 127.0.0.1 -U postgres crails_amb_test 2>&1
-            if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
-            $out = & "$bin\psql.exe" -h 127.0.0.1 -U postgres -d crails_amb_test -v ON_ERROR_STOP=1 -f db/ci_postgres.sql 2>&1
-            if ($LASTEXITCODE -ne 0) { $out | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
-            Add-Content $env:GITHUB_ENV "AMB_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/crails_amb_test"
-          } catch {
-            Write-Host "::error::$($_.Exception.Message)"
-            exit 1
-          }
-
       - name: Install shards
         shell: bash
         # --skip-postinstall: image_processing_cr's postinstall is a
-        # comments-only string — fine under `sh -c` on Linux/macOS but
-        # Windows shards tries to execute it as a file (File::NotFoundError).
+        # comments-only no-op that Windows shards cannot execute as a
+        # file; skipped everywhere for consistency.
         run: |
           shards install --skip-postinstall 2>&1 | tee shards_ci.log
           exit ${PIPESTATUS[0]}

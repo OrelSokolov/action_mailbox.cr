@@ -126,9 +126,10 @@ Oracle: 29 cases recorded with the real actionmailbox 8.1.4
 service, ActiveJob `:test` adapter); `spec/oracle_spec.cr` replays them
 1:1 without edits — 29/29.
 
-CI (`.github/workflows/ci.yml`) runs the same suite on the three
-desktop OSes, each against a local PostgreSQL (preinstalled on the
-Linux runner, brew on macOS, Chocolatey on Windows) — the test URL is
-set through `AMB_TEST_URL`. A `compile` job additionally type-checks
-the shard and every spec file for the six desktop targets
-(Linux/macOS/Windows, x86_64 + aarch64) with `--no-codegen`.
+CI (`.github/workflows/ci.yml`) runs two kinds of checks: a `compile`
+job type-checks the shard and every spec file for the six desktop
+targets (Linux/macOS/Windows, x86_64 + aarch64) with `--no-codegen`,
+and a `spec` job runs the full oracle suite natively on Linux and
+macOS, each against a local PostgreSQL (the URL is set through
+`AMB_TEST_URL`). Native Windows specs are pending MSVC import libraries
+for the libvips/glib stack (upstream, `image_processing_cr`).
